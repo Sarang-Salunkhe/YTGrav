@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import axios from "axios";
 
 const API_URL = "https://ytgrav-backend-50047319906.development.catalystappsail.in";
@@ -441,8 +441,7 @@ function Footer() {
       <div className="footer-bottom">
         <div className="footer-divider" aria-hidden="true" />
         <div className="footer-bottom-row">
-          <span className="footer-copy">© {new Date().getFullYear()} YTGrav</span>
-          <span className="footer-copy footer-copy--muted">For personal use only. Respect copyright laws.</span>
+          <span className="footer-copy">© {new Date().getFullYear()} YTGrav. All rights reserved. Developed by YTGrav Team.</span>
         </div>
       </div>
     </footer>
@@ -508,11 +507,13 @@ function EmptyStateEnhanced() {
 // ─── App ─────────────────────────────────────────────────────────────────────
 
 function App() {
+  const [showResponsibleUsage, setShowResponsibleUsage] = useState(false);
   const [query, setQuery] = useState("");
   const [videos, setVideos] = useState([]);
   const [loading, setLoading] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [progress, setProgress] = useState(0);
+  const downloadAbortControllerRef = useRef(null);
   const [formats, setFormats] = useState({});
   const [selectedFormats, setSelectedFormats] = useState({});
   const [searchFocused, setSearchFocused] = useState(false);
@@ -571,14 +572,20 @@ function App() {
   };
 
   const downloadVideo = async (url, formatId) => {
+
     setDownloading(true);
+    const controller = new AbortController();
+    downloadAbortControllerRef.current = controller;
     const tid = notify.loading("Preparing your video…");
     const interval = setInterval(fetchProgress, 500);
     try {
       const response = await axios.post(
         `${API_URL}/api/download/video/`,
         new URLSearchParams({ url, format_id: String(formatId) }),
-        { responseType: "blob" }
+        {
+          responseType: "blob",
+          signal: controller.signal,
+        }
       );
       const blob = new Blob([response.data], { type: "video/mp4" });
       const downloadUrl = window.URL.createObjectURL(blob);
@@ -594,24 +601,41 @@ function App() {
       notify.success("Video downloaded successfully");
       setHistory((prev) => addHistoryEntry(prev, filename, "MP4"));
     } catch (error) {
-      console.log(error);
       notify.dismiss(tid);
-      notify.error(error.response?.data?.error || "Video download failed");
+
+      if (axios.isCancel(error) || error.code === "ERR_CANCELED") {
+        notify.error("Video download cancelled");
+      } else {
+        console.log(error);
+        notify.error(error.response?.data?.error || "Video download failed");
+      }
     } finally {
       clearInterval(interval);
-      setTimeout(() => { setDownloading(false); setProgress(0); }, 1000);
+
+      if (downloadAbortControllerRef.current === controller) {
+        downloadAbortControllerRef.current = null;
+      }
+
+      setDownloading(false);
+      setProgress(0);
     }
   };
 
   const downloadMP3 = async (url) => {
+
     setDownloading(true);
+    const controller = new AbortController();
+    downloadAbortControllerRef.current = controller;
     const tid = notify.loading("Extracting audio…");
     const interval = setInterval(fetchProgress, 500);
     try {
       const response = await axios.post(
         `${API_URL}/api/download/mp3/`,
         new URLSearchParams({ url }),
-        { responseType: "blob" }
+        {
+          responseType: "blob",
+          signal: controller.signal,
+        }
       );
       const blob = new Blob([response.data], { type: "audio/mpeg" });
       const downloadUrl = window.URL.createObjectURL(blob);
@@ -627,12 +651,23 @@ function App() {
       notify.success("MP3 downloaded successfully");
       setHistory((prev) => addHistoryEntry(prev, filename, "MP3"));
     } catch (error) {
-      console.log(error);
       notify.dismiss(tid);
-      notify.error(error.response?.data?.error || "MP3 download failed");
+
+      if (axios.isCancel(error) || error.code === "ERR_CANCELED") {
+        notify.error("MP3 download cancelled");
+      } else {
+        console.log(error);
+        notify.error(error.response?.data?.error || "MP3 download failed");
+      }
     } finally {
       clearInterval(interval);
-      setTimeout(() => { setDownloading(false); setProgress(0); }, 1000);
+
+      if (downloadAbortControllerRef.current === controller) {
+        downloadAbortControllerRef.current = null;
+      }
+
+      setDownloading(false);
+      setProgress(0);
     }
   };
 
@@ -654,6 +689,10 @@ function App() {
     setHistory([]);
     saveHistory([]);
     notify.success("History cleared");
+  };
+
+  const cancelDownload = () => {
+    downloadAbortControllerRef.current?.abort();
   };
 
   const showResults = !loading && videos.length > 0;
@@ -936,6 +975,46 @@ function App() {
           transition: background 0.3s ease, box-shadow 0.3s ease;
         }
         .step-pip.active { background: rgba(167,139,250,0.55); box-shadow: 0 0 5px rgba(167,139,250,0.5); }
+
+        .progress-actions {
+          display: flex;
+          justify-content: flex-end;
+          margin-top: 20px;
+        }
+
+        .progress-cancel-btn {
+          padding: 10px 18px;
+          border-radius: 10px;
+          border: 1px solid rgba(236, 72, 153, 0.3);
+          background: rgba(236, 72, 153, 0.08);
+          color: #f0a5cb;
+          font-family: 'DM Sans', sans-serif;
+          font-size: 12px;
+          font-weight: 600;
+          cursor: pointer;
+          transition: all 0.2s ease;
+        }
+
+        .progress-cancel-btn:hover:not(:disabled) {
+          background: rgba(236, 72, 153, 0.16);
+          border-color: rgba(236, 72, 153, 0.55);
+          transform: translateY(-1px);
+        }
+
+        .progress-cancel-btn:disabled {
+          opacity: 0.4;
+          cursor: not-allowed;
+        }
+
+        @media (max-width: 480px) {
+          .progress-actions {
+            justify-content: center;
+          }
+
+          .progress-cancel-btn {
+            width: 100%;
+          }
+        }
 
         /* ── Results section ── */
         .results-section {
@@ -1737,15 +1816,178 @@ function App() {
         .footer-copy {
           font-size: 12px; color: var(--text-muted); font-weight: 400; letter-spacing: 0.04em;
         }
-        .footer-copy--muted { color: rgba(200,200,220,0.18); font-size: 11px; }
+        /* ── Responsible Usage note ── */
+        .responsible-note {
+          width: min(100% - 32px, 760px);
+          margin: 22px auto 0;
+          padding: 13px 16px;
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          border: 1px solid rgba(167,139,250,0.14);
+          border-radius: 14px;
+          background: linear-gradient(100deg, rgba(124,58,237,0.075), rgba(192,68,160,0.035));
+          color: var(--text-secondary);
+          box-shadow: inset 0 1px 0 rgba(255,255,255,0.025);
+        }
+        .responsible-note-icon {
+          width: 30px;
+          height: 30px;
+          flex: 0 0 30px;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          border: 1px solid rgba(167,139,250,0.18);
+          border-radius: 10px;
+          background: rgba(167,139,250,0.09);
+          color: #c4b5fd;
+          font-size: 14px;
+        }
+        .responsible-note-content {
+          min-width: 0;
+          flex: 1;
+          display: flex;
+          align-items: baseline;
+          flex-wrap: wrap;
+          column-gap: 7px;
+          row-gap: 3px;
+          font-size: 12px;
+          line-height: 1.55;
+        }
+        .responsible-note-title {
+          color: rgba(230,220,255,0.92);
+          font-weight: 700;
+          letter-spacing: 0.01em;
+        }
+        .responsible-note-copy { color: var(--text-muted); }
+        .responsible-note-link {
+          flex: 0 0 auto;
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          padding: 5px 7px;
+          border: 0;
+          border-radius: 7px;
+          background: transparent;
+          color: #c4a7ff;
+          font: inherit;
+          font-size: 12px;
+          font-weight: 700;
+          cursor: pointer;
+          transition: color 0.2s ease, background 0.2s ease;
+        }
+        .responsible-note-link:hover {
+          color: #e0d2ff;
+          background: rgba(167,139,250,0.09);
+        }
+        .responsible-note-link:focus-visible {
+          outline: 2px solid #c4b5fd;
+          outline-offset: 3px;
+        }
+
+        /* ── Responsible Usage popup ── */
+        .responsible-modal-backdrop {
+          position: fixed;
+          inset: 0;
+          z-index: 10000;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          padding: 20px;
+          background: rgba(3, 3, 8, 0.78);
+          backdrop-filter: blur(14px);
+          -webkit-backdrop-filter: blur(14px);
+        }
+        .responsible-modal {
+          width: min(100%, 490px);
+          position: relative;
+          overflow: hidden;
+          padding: clamp(26px, 5vw, 38px);
+          border: 1px solid rgba(167,139,250,0.25);
+          border-radius: 24px;
+          background: linear-gradient(145deg, rgba(25,17,43,0.98), rgba(12,10,20,0.99));
+          box-shadow: 0 28px 100px rgba(0,0,0,0.65), 0 0 55px rgba(124,58,237,0.16);
+          color: var(--text-primary);
+        }
+        .responsible-modal::before {
+          content: '';
+          position: absolute;
+          top: 0; left: 8%; right: 8%; height: 1px;
+          background: linear-gradient(90deg, transparent, rgba(167,139,250,0.9), rgba(236,72,153,0.75), transparent);
+        }
+        .responsible-modal-icon {
+          width: 48px; height: 48px;
+          display: flex; align-items: center; justify-content: center;
+          margin-bottom: 22px;
+          border: 1px solid rgba(167,139,250,0.25);
+          border-radius: 15px;
+          background: rgba(167,139,250,0.1);
+          font-size: 23px;
+        }
+        .responsible-modal-eyebrow {
+          margin-bottom: 9px;
+          color: #b9a0ff;
+          font-size: 10px;
+          font-weight: 700;
+          letter-spacing: 0.2em;
+          text-transform: uppercase;
+        }
+        .responsible-modal-title {
+          margin-bottom: 17px;
+          font-family: 'Syne', sans-serif;
+          font-size: clamp(23px, 5vw, 30px);
+          font-weight: 800;
+          line-height: 1.2;
+          letter-spacing: -0.035em;
+        }
+        .responsible-modal-copy {
+          color: rgba(220,220,240,0.76);
+          font-size: 14px;
+          line-height: 1.75;
+        }
+        .responsible-modal-copy p + p { margin-top: 12px; }
+        .responsible-modal-footer {
+          margin-top: 24px;
+          padding-top: 19px;
+          border-top: 1px solid rgba(255,255,255,0.08);
+        }
+        .responsible-modal-emphasis {
+          margin-bottom: 20px;
+          color: #d8c8ff;
+          font-size: 13px;
+          font-weight: 700;
+          letter-spacing: 0.015em;
+        }
+        .responsible-modal-button {
+          width: 100%;
+          padding: 13px 18px;
+          border: 0;
+          border-radius: 12px;
+          background: linear-gradient(135deg, #7c3aed, #c044a0);
+          color: #fff;
+          font-family: 'DM Sans', sans-serif;
+          font-size: 13px;
+          font-weight: 700;
+          letter-spacing: 0.06em;
+          cursor: pointer;
+          box-shadow: 0 7px 22px rgba(124,58,237,0.28);
+          transition: transform 0.2s ease, box-shadow 0.2s ease;
+        }
+        .responsible-modal-button:hover {
+          transform: translateY(-1px);
+          box-shadow: 0 10px 28px rgba(124,58,237,0.4);
+        }
+        .responsible-modal-button:active { transform: translateY(0); }
 
         /* ── Responsive ── */
         @media (max-width: 640px) {
+          .responsible-note { align-items: flex-start; flex-wrap: wrap; }
+          .responsible-note-content { flex-basis: calc(100% - 44px); }
+          .responsible-note-link { margin-left: 42px; padding-left: 0; }
           .footer-inner { flex-direction: column; gap: 28px; }
           .footer-brand { max-width: 100%; }
           .footer-nav { gap: 24px; }
-          .footer-bottom-row { flex-direction: column; text-align: center; }
-          .footer-copy--muted { display: none; }
+          .footer-bottom-row { justify-content: center; text-align: center; }
         }
 
         @media (max-width: 480px) {
@@ -1771,6 +2013,60 @@ function App() {
         toastOptions={{ duration: 3500 }}
         containerStyle={{ top: 24, right: 24 }}
       />
+
+      <AnimatePresence>
+        {showResponsibleUsage && (
+          <motion.div
+            className="responsible-modal-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.22 }}
+            role="presentation"
+          >
+            <motion.section
+              className="responsible-modal"
+              initial={{ opacity: 0, y: 22, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 12, scale: 0.98 }}
+              transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="responsible-modal-title"
+              aria-describedby="responsible-modal-description"
+            >
+              <div className="responsible-modal-icon" aria-hidden="true">🛡️</div>
+              <div className="responsible-modal-eyebrow">YTGrav · A quick note</div>
+              <h2 className="responsible-modal-title" id="responsible-modal-title">
+                Responsible Usage
+              </h2>
+              <div className="responsible-modal-copy" id="responsible-modal-description">
+                <p>YTGrav is intended for personal use.</p>
+                <p>
+                  We encourage everyone to use YTGrav responsibly while respecting
+                  content creators, copyright laws, and applicable platform terms.
+                </p>
+                <p>
+                  Before downloading or using any content, please ensure your
+                  intended use complies with relevant permissions and legal requirements.
+                </p>
+              </div>
+              <div className="responsible-modal-footer">
+                <p className="responsible-modal-emphasis">
+                  Respect creators. Use content responsibly.
+                </p>
+                <button
+                  className="responsible-modal-button"
+                  onClick={() => setShowResponsibleUsage(false)}
+                  autoFocus
+                >
+                  Got it
+                </button>
+              </div>
+            </motion.section>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <div className="app-root">
         <div className="orb orb-1" />
@@ -1854,6 +2150,31 @@ function App() {
               </AnimatePresence>
             </motion.div>
           </motion.div>
+
+          <motion.aside
+            className="responsible-note"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.45, delay: 0.48 }}
+            aria-label="Responsible usage information"
+          >
+            <span className="responsible-note-icon" aria-hidden="true">ⓘ</span>
+            <div className="responsible-note-content">
+              <span className="responsible-note-title">A note on responsible use</span>
+              <span className="responsible-note-copy">
+                Please respect content creators, copyright laws, and applicable platform terms.
+              </span>
+            </div>
+            <button
+              type="button"
+              className="responsible-note-link"
+              onClick={() => setShowResponsibleUsage(true)}
+              aria-haspopup="dialog"
+              aria-controls="responsible-modal-title"
+            >
+              Read more <span aria-hidden="true">↗</span>
+            </button>
+          </motion.aside>
         </div>
 
         {/* ── Progress card ── */}
@@ -1898,6 +2219,16 @@ function App() {
                 {[...Array(8)].map((_, i) => (
                   <span key={i} className={`step-pip${progress >= (i + 1) * 12.5 ? " active" : ""}`} />
                 ))}
+              </div>
+
+              <div className="progress-actions">
+                <button
+                  className="progress-cancel-btn"
+                  onClick={cancelDownload}
+                  disabled={!downloadAbortControllerRef.current}
+                >
+                  ✕ Cancel Download
+                </button>
               </div>
             </motion.div>
           )}
