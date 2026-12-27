@@ -3,7 +3,9 @@ import axios from "axios";
 
 const API_URL = (
   import.meta.env.VITE_API_URL
-  || "https://ytgrav-backend-50047319906.development.catalystappsail.in"
+  || (import.meta.env.DEV
+    ? "http://127.0.0.1:8000"
+    : "https://ytgrav-backend-50047319906.development.catalystappsail.in")
 ).replace(/\/$/, "");
 
 import toast, { Toaster } from "react-hot-toast";
