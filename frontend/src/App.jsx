@@ -655,8 +655,9 @@ function App() {
     try {
       const response = await axios.post(
         `${API_URL}/api/download/mp3/`,
-        new URLSearchParams({ url }),
+        null,
         {
+          params: { url },
           responseType: "blob",
           signal: controller.signal,
         }
