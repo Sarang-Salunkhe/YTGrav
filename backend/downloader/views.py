@@ -129,29 +129,40 @@ def progress_hook(d):
         ] = 100
 
 
-def _get_search_query(request):
+def _get_request_value(request, *keys):
     raw_body = request.body
     request_data = request.data
-    query = request_data.get('query') or request_data.get('q')
 
-    if not query:
-        query = (
-            request.query_params.get('query')
-            or request.query_params.get('q')
+    value = next(
+        (request_data.get(key) for key in keys if request_data.get(key)),
+        None,
+    )
+
+    if not value:
+        value = next(
+            (request.query_params.get(key) for key in keys if request.query_params.get(key)),
+            None,
         )
 
-    if not query and raw_body:
+    if not value and raw_body:
         try:
             body_data = json.loads(raw_body)
         except (UnicodeDecodeError, json.JSONDecodeError):
             body_data = parse_qs(raw_body.decode('utf-8', errors='replace'))
 
         if isinstance(body_data, dict):
-            query = body_data.get('query') or body_data.get('q')
-            if isinstance(query, list):
-                query = query[0] if query else ''
+            value = next(
+                (body_data.get(key) for key in keys if body_data.get(key)),
+                None,
+            )
+            if isinstance(value, list):
+                value = value[0] if value else ''
 
-    return str(query or '').strip()
+    return str(value or '').strip()
+
+
+def _get_search_query(request):
+    return _get_request_value(request, 'query', 'q')
 
 
 # =========================
@@ -493,7 +504,7 @@ def download_video(request):
 
 @api_view(['POST'])
 def download_mp3(request):
-    url = request.data.get('url')
+    url = _get_request_value(request, 'url')
 
     if not url:
         return Response({'error': 'No URL provided'}, status=400)
