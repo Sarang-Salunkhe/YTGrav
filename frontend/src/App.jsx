@@ -1,7 +1,10 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useRef } from "react";
 import axios from "axios";
 
-const API_URL = "https://ytgrav-backend-50047319906.development.catalystappsail.in";
+const API_URL = (
+  import.meta.env.VITE_API_URL
+  || "https://ytgrav-backend-50047319906.development.catalystappsail.in"
+).replace(/\/$/, "");
 
 import toast, { Toaster } from "react-hot-toast";
 import { motion, AnimatePresence } from "framer-motion";
@@ -62,15 +65,6 @@ const notify = {
 };
 
 // ─── Animation variants ─────────────────────────────────────────────────────
-
-const fadeUp = {
-  hidden: { opacity: 0, y: 24 },
-  visible: (delay = 0) => ({
-    opacity: 1,
-    y: 0,
-    transition: { duration: 0.6, ease: [0.22, 1, 0.36, 1], delay },
-  }),
-};
 
 const cardVariants = {
   hidden: { opacity: 0, y: 32, scale: 0.97 },
@@ -145,7 +139,11 @@ function loadHistory() {
 }
 
 function saveHistory(items) {
-  try { localStorage.setItem(HISTORY_KEY, JSON.stringify(items)); } catch {}
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(items));
+  } catch {
+    // Storage may be disabled by the browser.
+  }
 }
 
 function addHistoryEntry(current, filename, type) {
@@ -161,6 +159,19 @@ function addHistoryEntry(current, filename, type) {
 function formatTimestamp(ts) {
   const d = new Date(ts);
   return d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+async function getDownloadErrorMessage(error, fallback) {
+  const responseData = error.response?.data;
+  if (responseData instanceof Blob) {
+    try {
+      const payload = JSON.parse(await responseData.text());
+      if (typeof payload.error === "string") return payload.error;
+    } catch {
+      return fallback;
+    }
+  }
+  return responseData?.error || fallback;
 }
 
 // ─── Skeleton Card ───────────────────────────────────────────────────────────
@@ -321,7 +332,7 @@ function FeaturesSection() {
       </motion.div>
 
       <div className="features-grid">
-        {FEATURES.map((f, i) => (
+        {FEATURES.map((f) => (
           <motion.div
             key={f.title}
             className={`feature-card feature-card--${f.color}`}
@@ -514,6 +525,7 @@ function App() {
   const [downloading, setDownloading] = useState(false);
   const [progress, setProgress] = useState(0);
   const downloadAbortControllerRef = useRef(null);
+  const searchRequestIdRef = useRef(0);
   const [formats, setFormats] = useState({});
   const [selectedFormats, setSelectedFormats] = useState({});
   const [searchFocused, setSearchFocused] = useState(false);
@@ -522,11 +534,40 @@ function App() {
   const [historyExpanded, setHistoryExpanded] = useState(true);
 
   useEffect(() => {
-    const delayDebounce = setTimeout(() => {
-      if (query.trim()) searchVideos();
-      else setVideos([]);
+    const searchQuery = query.trim();
+    if (!searchQuery) return undefined;
+
+    const requestId = searchRequestIdRef.current;
+    const controller = new AbortController();
+
+    const delayDebounce = setTimeout(async () => {
+      try {
+        const response = await axios.get(`${API_URL}/api/search/`, {
+          params: { query: searchQuery },
+          signal: controller.signal,
+        });
+        if (!Array.isArray(response.data)) {
+          throw new Error("Search returned an invalid response.");
+        }
+        if (requestId === searchRequestIdRef.current) {
+          setVideos(response.data);
+        }
+      } catch (error) {
+        if (!controller.signal.aborted && requestId === searchRequestIdRef.current) {
+          setVideos([]);
+          notify.error(error.response?.data?.error || error.message || "Search failed");
+        }
+      } finally {
+        if (!controller.signal.aborted && requestId === searchRequestIdRef.current) {
+          setLoading(false);
+        }
+      }
     }, 500);
-    return () => clearTimeout(delayDebounce);
+
+    return () => {
+      clearTimeout(delayDebounce);
+      controller.abort();
+    };
   }, [query]);
 
   const fetchProgress = async () => {
@@ -551,23 +592,6 @@ function App() {
       console.log(error);
       notify.dismiss(tid);
       notify.error("Could not load qualities");
-    }
-  };
-
-  const searchVideos = async () => {
-    if (!query) return;
-    try {
-      setLoading(true);
-      const response = await axios.post(
-        `${API_URL}/api/search/`,
-        new URLSearchParams({ query })
-      );
-      setVideos(response.data);
-    } catch (error) {
-      console.log(error);
-      notify.error(error.response?.data?.error || "Search failed");
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -596,7 +620,7 @@ function App() {
       document.body.appendChild(link);
       link.click();
       link.remove();
-      window.URL.revokeObjectURL(downloadUrl);
+      window.setTimeout(() => window.URL.revokeObjectURL(downloadUrl), 1000);
       notify.dismiss(tid);
       notify.success("Video downloaded successfully");
       setHistory((prev) => addHistoryEntry(prev, filename, "MP4"));
@@ -607,7 +631,7 @@ function App() {
         notify.error("Video download cancelled");
       } else {
         console.log(error);
-        notify.error(error.response?.data?.error || "Video download failed");
+        notify.error(await getDownloadErrorMessage(error, "Video download failed"));
       }
     } finally {
       clearInterval(interval);
@@ -646,7 +670,7 @@ function App() {
       document.body.appendChild(link);
       link.click();
       link.remove();
-      window.URL.revokeObjectURL(downloadUrl);
+      window.setTimeout(() => window.URL.revokeObjectURL(downloadUrl), 1000);
       notify.dismiss(tid);
       notify.success("MP3 downloaded successfully");
       setHistory((prev) => addHistoryEntry(prev, filename, "MP3"));
@@ -657,7 +681,7 @@ function App() {
         notify.error("MP3 download cancelled");
       } else {
         console.log(error);
-        notify.error(error.response?.data?.error || "MP3 download failed");
+        notify.error(await getDownloadErrorMessage(error, "MP3 download failed"));
       }
     } finally {
       clearInterval(interval);
@@ -696,7 +720,8 @@ function App() {
   };
 
   const showResults = !loading && videos.length > 0;
-  const showEmpty = !loading && videos.length === 0 && query === "";
+  const showEmpty = !loading && videos.length === 0 && query.trim() === "";
+  const showNoResults = !loading && videos.length === 0 && query.trim() !== "";
 
   return (
     <>
@@ -2113,7 +2138,13 @@ function App() {
                 type="search"
                 placeholder="Search songs, videos, playlists…"
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(event) => {
+                  const nextQuery = event.target.value;
+                  searchRequestIdRef.current += 1;
+                  setQuery(nextQuery);
+                  setVideos([]);
+                  setLoading(Boolean(nextQuery.trim()));
+                }}
                 onFocus={() => setSearchFocused(true)}
                 onBlur={() => setSearchFocused(false)}
                 className="search-input"
@@ -2225,7 +2256,6 @@ function App() {
                 <button
                   className="progress-cancel-btn"
                   onClick={cancelDownload}
-                  disabled={!downloadAbortControllerRef.current}
                 >
                   ✕ Cancel Download
                 </button>
@@ -2380,6 +2410,19 @@ function App() {
                 ))}
               </div>
             </motion.section>
+          )}
+
+          {showNoResults && (
+            <motion.div
+              key="no-results"
+              className="results-section"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              role="status"
+            >
+              <p className="results-label">No videos found for “{query.trim()}”. Try a different search.</p>
+            </motion.div>
           )}
 
           {showEmpty && (

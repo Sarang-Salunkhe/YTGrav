@@ -108,7 +108,7 @@ All API endpoints are exposed through the Django backend under `/api/`.
 
 | Method | Endpoint | Parameters | Description |
 |---|---|---|---|
-| POST | `/api/search/` | `query` | Search for videos |
+| GET / POST | `/api/search/` | `query` or `q` (query parameter, JSON, or form data) | Search for videos |
 | POST | `/api/info/` | `url` | Fetch media information |
 | POST | `/api/formats/` | `url` | Retrieve available formats |
 | POST | `/api/download/video/` | `url`, optional `format_id` | Download video as MP4 |

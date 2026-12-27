@@ -1,15 +1,18 @@
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
-
+from rest_framework import status
+from rest_framework.decorators import parser_classes
+from rest_framework.parsers import JSONParser, FormParser, MultiPartParser
 from django.http import FileResponse
 
 import yt_dlp
+import json
 import os
 import urllib.parse
 
 import re
 
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote
 
 import shutil
 import tempfile
@@ -126,6 +129,31 @@ def progress_hook(d):
         ] = 100
 
 
+def _get_search_query(request):
+    raw_body = request.body
+    request_data = request.data
+    query = request_data.get('query') or request_data.get('q')
+
+    if not query:
+        query = (
+            request.query_params.get('query')
+            or request.query_params.get('q')
+        )
+
+    if not query and raw_body:
+        try:
+            body_data = json.loads(raw_body)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            body_data = parse_qs(raw_body.decode('utf-8', errors='replace'))
+
+        if isinstance(body_data, dict):
+            query = body_data.get('query') or body_data.get('q')
+            if isinstance(query, list):
+                query = query[0] if query else ''
+
+    return str(query or '').strip()
+
+
 # =========================
 # VIDEO INFO API
 # =========================
@@ -183,48 +211,33 @@ def video_info(request):
         }, status=500)
 
 
+
 # =========================
 # SEARCH VIDEOS API
 # =========================
 
-@api_view(['POST'])
+@api_view(['GET', 'POST'])
+@parser_classes([JSONParser, FormParser, MultiPartParser])
 def search_videos(request):
-
-    query = request.data.get('query')
+    query = _get_search_query(request)
 
     if not query:
-
-        return Response({
-            'error':
-            'No search query provided'
-        }, status=400)
+        return Response(
+            {"error": "No search query provided"},
+            status=status.HTTP_400_BAD_REQUEST
+        )
 
     try:
 
         ydl_opts = {
-
             'quiet': True,
-
             'skip_download': True,
-
             'extract_flat': True,
-
-            'extractor_args': {
-                'youtube': {
-                    'player_client':
-                    ['android']
-                }
-            },
-
         }
 
-        with yt_dlp.YoutubeDL(
-            ydl_opts
-        ) as ydl:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
 
-            search_query = (
-                f"ytsearch10:{query}"
-            )
+            search_query = f"ytsearch10:{query}"
 
             result = ydl.extract_info(
                 search_query,
@@ -233,27 +246,38 @@ def search_videos(request):
 
             videos = []
 
-            for entry in result['entries']:
+            for entry in result.get('entries', []):
+
+                if not entry:
+                    continue
+
+                video_id = entry.get('id')
+
+                if not video_id:
+                    continue
+
+                thumbnails = entry.get('thumbnails') or []
 
                 videos.append({
 
-                    'title':
-                    entry.get('title'),
+                    'title': entry.get('title'),
 
-                    'url':
-                    f"https://www.youtube.com/watch?v={entry.get('id')}",
+                    'url': (
+                        f"https://www.youtube.com/watch?v={video_id}"
+                    ),
 
-                    'thumbnail':
-                    entry.get(
-                        'thumbnails',
-                        [{}]
-                    )[-1].get('url'),
+                    'thumbnail': (
+                        thumbnails[-1].get('url')
+                        if thumbnails
+                        else None
+                    ),
 
-                    'duration':
-                    entry.get('duration'),
+                    'duration': entry.get('duration'),
 
-                    'uploader':
-                    entry.get('channel'),
+                    'uploader': (
+                        entry.get('channel')
+                        or entry.get('uploader')
+                    ),
 
                 })
 
@@ -261,9 +285,11 @@ def search_videos(request):
 
     except Exception as e:
 
-        return Response({
-            'error': str(e)
-        }, status=500)
+        return Response(
+            {'error': str(e)},
+            status=status.HTTP_500_INTERNAL_SERVER_ERROR
+        )
+
 
 
 # =========================
@@ -491,11 +517,6 @@ def download_mp3(request):
             'progress_hooks': [progress_hook],
             'js_runtimes': {
                 'deno': {}
-            },
-            'extractor_args': {
-                'youtube': {
-                    'player_client': ['android']
-                }
             },
             'overwrites': True,
             'quiet': False,
